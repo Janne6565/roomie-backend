@@ -82,6 +82,8 @@ roomie:
     max-apartments-per-user: 50
     # Plans are walls, openings and furniture; underlay images stay on the device.
     max-document-bytes: 4194304
+    max-members-per-apartment: 10
+    invite-ttl: 7d
   ikea:
     search-url: https://sik.search.blue.cdtapps.com
     model-api-url: https://web-api.ikea.com

@@ -1,6 +1,7 @@
 package com.janne6565.roomie.repository;
 
 import com.janne6565.roomie.entity.ApartmentEntity;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -10,7 +11,7 @@ public interface ApartmentRepository extends JpaRepository<ApartmentEntity, UUID
 
     List<ApartmentEntity> findByOwnerIdOrderByUpdatedAtDesc(UUID ownerId);
 
-    Optional<ApartmentEntity> findByIdAndOwnerId(UUID id, UUID ownerId);
+    List<ApartmentEntity> findByIdIn(Collection<UUID> ids);
 
     long countByOwnerIdAndDeletedFalse(UUID ownerId);
 

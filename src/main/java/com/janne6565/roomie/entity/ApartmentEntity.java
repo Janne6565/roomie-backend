@@ -58,6 +58,9 @@ public class ApartmentEntity {
     @Column(nullable = false)
     private Instant clientUpdatedAt;
 
+    /** Who made the last accepted write; null when that account is gone. */
+    private UUID updatedBy;
+
     @Column(nullable = false)
     private Instant createdAt;
 

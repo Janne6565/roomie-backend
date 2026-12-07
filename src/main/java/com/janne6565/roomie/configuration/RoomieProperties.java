@@ -28,7 +28,12 @@ public record RoomieProperties(
 
     public record RateLimit(@Min(1) int authAttemptsPerHour, @Min(1) int ikeaRequestsPerHour) {}
 
-    public record Limits(@Min(1) int maxApartmentsPerUser, @Min(1024) int maxDocumentBytes) {}
+    /** {@code maxMembersPerApartment} counts the owner too. */
+    public record Limits(
+            @Min(1) int maxApartmentsPerUser,
+            @Min(1024) int maxDocumentBytes,
+            @Min(1) int maxMembersPerApartment,
+            @NotNull Duration inviteTtl) {}
 
     /**
      * IKEA's own web endpoints, as their product pages use them. {@code clientId} is the public

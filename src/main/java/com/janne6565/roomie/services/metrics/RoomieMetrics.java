@@ -83,6 +83,11 @@ public class RoomieMetrics {
         counter("roomie.ikea.requests", "kind", kind, "outcome", outcome).increment();
     }
 
+    /** Invite links made and revoked, people joining, leaving and being removed. */
+    public void sharing(String event) {
+        counter("roomie.sharing", "event", event).increment();
+    }
+
     private Counter counter(String name, String... tags) {
         return Counter.builder(name).tags(tags).register(registry);
     }

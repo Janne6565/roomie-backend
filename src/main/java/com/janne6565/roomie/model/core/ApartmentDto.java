@@ -2,6 +2,7 @@ package com.janne6565.roomie.model.core;
 
 import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -16,4 +17,8 @@ public record ApartmentDto(
         @NotNull Long revision,
         @NotNull Boolean deleted,
         @NotNull Instant clientUpdatedAt,
-        @NotNull Instant updatedAt) {}
+        @NotNull Instant updatedAt,
+        @NotNull AccessRole role,
+        @NotNull PersonDto owner,
+        PersonDto updatedBy,
+        @NotNull List<PersonDto> people) {}
