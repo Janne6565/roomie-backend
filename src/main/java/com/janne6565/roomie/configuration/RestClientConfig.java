@@ -25,6 +25,12 @@ public class RestClientConfig {
         return RestClient.builder().requestFactory(factory()).build();
     }
 
+    /** Poly Pizza's search API. */
+    @Bean
+    public RestClient polyPizzaRestClient() {
+        return RestClient.builder().requestFactory(factory()).build();
+    }
+
     private static JdkClientHttpRequestFactory factory() {
         HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)

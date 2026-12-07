@@ -84,6 +84,11 @@ roomie:
     max-document-bytes: 4194304
     max-members-per-apartment: 10
     invite-ttl: 7d
+  poly-pizza:
+    api-url: https://api.poly.pizza/v1.1
+    api-key: ${ROOMIE_POLY_PIZZA_API_KEY:}
+    # Model files are loaded by the browser straight from Poly Pizza's CDN; links elsewhere are dropped.
+    model-host: static.poly.pizza
   ikea:
     search-url: https://sik.search.blue.cdtapps.com
     model-api-url: https://web-api.ikea.com

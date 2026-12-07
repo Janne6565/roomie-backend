@@ -66,7 +66,8 @@ class ApartmentServiceTest {
                 new RoomieProperties.Jwt("x".repeat(40), Duration.ofMinutes(1), Duration.ofDays(1)),
                 new RoomieProperties.Cookie(false), new RoomieProperties.RateLimit(1, 1),
                 new RoomieProperties.Limits(2, 2048, 10, Duration.ofDays(7)),
-                new RoomieProperties.Ikea("s", "m", "c", "de", "de", "ua", 1), Map.of());
+                new RoomieProperties.Ikea("s", "m", "c", "de", "de", "ua", 1),
+                new RoomieProperties.PolyPizza("p", "", "static.poly.pizza"), Map.of());
         service = new ApartmentService(repository, memberRepository, inviteRepository,
                 new ApartmentPeople(memberRepository, userRepository), JsonMapper.builder().build(), properties, metrics);
     }

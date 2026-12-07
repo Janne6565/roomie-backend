@@ -55,6 +55,9 @@ public class RoomieMetrics {
                 counter("roomie.ikea.requests", "kind", kind, "outcome", outcome);
             }
         }
+        for (String outcome : new String[] {"hit", "miss", "error"}) {
+            counter("roomie.polypizza.requests", "kind", "search", "outcome", outcome);
+        }
     }
 
     @Scheduled(initialDelay = 10_000, fixedDelay = 300_000)
@@ -81,6 +84,10 @@ public class RoomieMetrics {
     /** {@code outcome}: hit (served from cache), miss (fetched from IKEA), error. */
     public void ikea(String kind, String outcome) {
         counter("roomie.ikea.requests", "kind", kind, "outcome", outcome).increment();
+    }
+
+    public void polyPizza(String kind, String outcome) {
+        counter("roomie.polypizza.requests", "kind", kind, "outcome", outcome).increment();
     }
 
     /** Invite links made and revoked, people joining, leaving and being removed. */

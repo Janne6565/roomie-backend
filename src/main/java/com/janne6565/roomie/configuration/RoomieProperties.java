@@ -20,6 +20,7 @@ public record RoomieProperties(
         @Valid @NotNull RateLimit rateLimit,
         @Valid @NotNull Limits limits,
         @Valid @NotNull Ikea ikea,
+        @Valid @NotNull PolyPizza polyPizza,
         Map<String, OAuthProvider> oauth) {
 
     public record Jwt(@NotBlank String secret, @NotNull Duration accessTokenTtl, @NotNull Duration refreshTokenTtl) {}
@@ -61,6 +62,17 @@ public record RoomieProperties(
 
         public boolean configured() {
             return clientId != null && !clientId.isBlank() && clientSecret != null && !clientSecret.isBlank();
+        }
+    }
+
+    /**
+     * Poly Pizza's search API, for free low-poly furniture. {@code apiKey} is a real credential and
+     * comes from a secret; while it is blank the catalogue answers 503 and the tab says so.
+     */
+    public record PolyPizza(@NotBlank String apiUrl, String apiKey, @NotBlank String modelHost) {
+
+        public boolean enabled() {
+            return apiKey != null && !apiKey.isBlank();
         }
     }
 }

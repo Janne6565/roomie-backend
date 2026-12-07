@@ -20,6 +20,7 @@ public class SecurityConfig {
             "/api/v1/auth/**",
             // Local-only planners furnish with IKEA too; rate limited per IP instead.
             "/api/v1/ikea/**",
+            "/api/v1/polypizza/**",
             "/actuator/health/**",
             // Spring forwards errors here; locking it turns every 403 into a 401.
             "/error",

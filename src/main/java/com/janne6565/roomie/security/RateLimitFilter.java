@@ -27,7 +27,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private static final Pattern PASSWORD_PATHS =
             Pattern.compile("^/api/v1/auth/(login|register)$");
-    private static final Pattern INVITE_LOOKUP = Pattern.compile("^/api/v1/ikea/.*$");
+    private static final Pattern INVITE_LOOKUP = Pattern.compile("^/api/v1/(ikea|polypizza)/.*$");
 
     private final Cache<String, Bucket> passwordBuckets = newCache();
     private final Cache<String, Bucket> lookupBuckets = newCache();
