@@ -17,7 +17,6 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
@@ -25,9 +24,9 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 /**
- * Proxy for IKEA's product search and 3D models, using the same public endpoints IKEA's own
- * website calls. Going through the server keeps the browser off IKEA's CORS rules, and the caches
- * mean a popular sofa is fetched from IKEA once rather than once per visitor.
+ * Proxy for IKEA's product search (the public endpoint IKEA's own website calls) and for the IKEA
+ * 3D model API in the cluster. Going through the server keeps the browser off IKEA's CORS rules and
+ * the model API's token, and the caches mean a popular sofa is fetched once rather than per visitor.
  */
 @Slf4j
 @Service
@@ -37,9 +36,8 @@ public class IkeaService {
     private static final Pattern ITEM_NO = Pattern.compile("^[sS]?\\d{8}$");
     private static final int MAX_RESULTS = 48;
     private static final int HTTP_NOT_FOUND = 404;
-    private static final int HTTP_BAD_REQUEST = 400;
     private static final long BYTES_PER_MEGABYTE = 1024L * 1024L;
-    private static final double MM_PER_CM = 10.0;
+    private static final MediaType MODEL_GLB = MediaType.parseMediaType("model/gltf-binary");
 
     private final RoomieProperties.Ikea config;
     private final RestClient restClient;
@@ -59,6 +57,9 @@ public class IkeaService {
                 .<String, byte[]>weigher((key, bytes) -> bytes.length)
                 .expireAfterAccess(Duration.ofDays(1))
                 .build();
+        if (config.modelApiToken() == null || config.modelApiToken().isBlank()) {
+            log.warn("No IKEA model API token (ROOMIE_IKEA_MODEL_API_TOKEN): IKEA products are placed without 3D models");
+        }
     }
 
     public List<IkeaProductDto> search(String query, int limit) {
@@ -97,11 +98,11 @@ public class IkeaService {
         }
     }
 
-    /** Footprint and model location for an item, or 404 when IKEA has no 3D model for it. */
+    /** Footprint and model location for an item, or 404 when there is no 3D model for it. */
     public IkeaModelDto modelInfo(String itemNo) {
         String id = normaliseItemNo(itemNo);
         ModelInfo info = resolveModelInfo(id).orElseThrow(() -> new IkeaModelNotFoundException(id));
-        return new IkeaModelDto(id, info.name(), info.widthCm(), info.depthCm(), info.heightCm(),
+        return new IkeaModelDto(id, id, info.widthCm(), info.depthCm(), info.heightCm(),
                 "/api/v1/ikea/products/" + id + "/model.glb");
     }
 
@@ -112,105 +113,70 @@ public class IkeaService {
             metrics.ikea("model-file", "hit");
             return cached;
         }
-        ModelInfo info = resolveModelInfo(id).orElseThrow(() -> new IkeaModelNotFoundException(id));
-        try {
-            byte[] bytes = restClient.get()
-                    .uri(info.modelUrl())
-                    .header("X-Client-Id", config.clientId())
-                    .header("User-Agent", config.userAgent())
-                    .retrieve()
-                    .body(byte[].class);
-            if (bytes == null || bytes.length == 0) {
-                throw new IkeaModelNotFoundException(id);
-            }
+        resolveModelInfo(id).orElseThrow(() -> new IkeaModelNotFoundException(id));
+        // Resolving downloads and caches the file; it is only fetched again if evicted since.
+        byte[] bytes = modelCache.getIfPresent(id);
+        if (bytes == null) {
+            bytes = fetchModel(id).orElseThrow(() -> new IkeaModelNotFoundException(id));
             modelCache.put(id, bytes);
-            metrics.ikea("model-file", "miss");
-            return bytes;
-        } catch (RestClientException ex) {
-            metrics.ikea("model-file", "error");
-            log.error("Downloading the IKEA model for {} failed", id, ex);
-            throw new BadGatewayException("IKEA model download failed");
         }
+        metrics.ikea("model-file", "miss");
+        return bytes;
     }
 
+    /**
+     * Whether the model API has the item, and its size. Sizes come from the model itself: the API
+     * serves only files, and the model is what gets drawn, so its box is the honest footprint.
+     */
     private Optional<ModelInfo> resolveModelInfo(String itemNo) {
         Optional<ModelInfo> cached = modelInfoCache.getIfPresent(itemNo);
         if (cached != null) {
             metrics.ikea("model-info", "hit");
             return cached;
         }
-        // Combination products ("s" prefix) are only known to the model API without the prefix.
-        String bare = itemNo.replaceFirst("^[sS]", "");
-        Optional<ModelInfo> info = fetchModelInfo(bare);
+        Optional<byte[]> model = fetchModel(itemNo);
+        model.ifPresent(bytes -> modelCache.put(itemNo, bytes));
+        Optional<ModelInfo> info = model.map(bytes -> GlbBounds.of(bytes)
+                .map(size -> new ModelInfo(size.widthCm(), size.depthCm(), size.heightCm()))
+                .orElseGet(() -> {
+                    log.warn("The IKEA model for {} has no readable bounds; placing it at its listed size", itemNo);
+                    return new ModelInfo(null, null, null);
+                }));
         modelInfoCache.put(itemNo, info);
         metrics.ikea("model-info", "miss");
         return info;
     }
 
-    private Optional<ModelInfo> fetchModelInfo(String itemNo) {
+    /** The GLB for an item, or empty when the model API has none (or is not set up here). */
+    private Optional<byte[]> fetchModel(String itemNo) {
+        if (config.modelApiToken() == null || config.modelApiToken().isBlank()) {
+            return Optional.empty();
+        }
+        // Combination products ("s" prefix) are stored under the bare number.
+        String bare = itemNo.replaceFirst("^[sS]", "");
         try {
-            Map<String, Object> data = restClient.get()
-                    .uri(config.modelApiUrl() + "/" + config.country() + "/" + config.language() + "/rotera/data/model/" + itemNo + "/")
-                    .header("X-Client-Id", config.clientId())
+            byte[] bytes = restClient.get()
+                    .uri(config.modelApiUrl() + "/v1/models/" + bare)
+                    .header("Authorization", "Bearer " + config.modelApiToken().strip())
                     .header("User-Agent", config.userAgent())
-                    .accept(MediaType.APPLICATION_JSON)
+                    .accept(MODEL_GLB, MediaType.APPLICATION_OCTET_STREAM)
                     .retrieve()
-                    .onStatus(HttpStatusCode::is4xxClientError, (request, response) -> {
-                        throw new HttpClientErrorException(response.getStatusCode());
-                    })
-                    .body(JSON_MAP);
-            if (data == null || !(data.get("modelUrl") instanceof String modelUrl) || modelUrl.isBlank()) {
-                return Optional.empty();
-            }
-            if (!modelUrl.startsWith(config.modelApiUrl() + "/")) {
-                // The server fetches whatever this names, so only IKEA's own model host counts.
-                log.warn("IKEA answered {} with a model on an unexpected host", itemNo);
-                return Optional.empty();
-            }
-            Map<String, Double> measures = measurements(data.get("measurements"));
-            Double width = firstOf(measures, "width", "max. width", "length");
-            Double depth = firstOf(measures, "depth", "max. depth", "min. depth", "diameter");
-            Double height = firstOf(measures, "height", "max. height");
-            String name = data.get("productName") instanceof String n ? n : itemNo;
-            return Optional.of(new ModelInfo(modelUrl, name, width, depth, height));
+                    .body(byte[].class);
+            return bytes == null || bytes.length == 0 ? Optional.empty() : Optional.of(bytes);
         } catch (HttpClientErrorException ex) {
-            int status = ex.getStatusCode().value();
-            if (status == HTTP_NOT_FOUND || status == HTTP_BAD_REQUEST) {
+            if (ex.getStatusCode().value() == HTTP_NOT_FOUND) {
                 return Optional.empty();
             }
-            // 403/429 mean IKEA refused us (its CDN blocks data-centre addresses), not that the
-            // product has no model. Answer 502 and do not cache, so it is retried later.
+            // 401/403 mean our token is wrong, not that the product has no model: answer 502 and
+            // do not cache, so it works again once the token is fixed.
             metrics.ikea("model-info", "refused");
-            log.warn("IKEA refused the model lookup for {} with {}", itemNo, status);
-            throw new BadGatewayException("IKEA refused the model lookup");
+            log.error("The IKEA model API refused {} with {}", bare, ex.getStatusCode().value());
+            throw new BadGatewayException("IKEA model lookup failed");
         } catch (RestClientException ex) {
             metrics.ikea("model-info", "error");
-            log.error("IKEA model lookup for {} failed", itemNo, ex);
+            log.error("IKEA model download for {} failed", bare, ex);
             throw new BadGatewayException("IKEA model lookup failed");
         }
-    }
-
-    /** IKEA reports millimetres keyed by a human label ("max. width"); we answer in centimetres. */
-    private static Map<String, Double> measurements(Object raw) {
-        Map<String, Double> result = new java.util.HashMap<>();
-        if (raw instanceof List<?> list) {
-            for (Object entry : list) {
-                if (entry instanceof Map<?, ?> map && map.get("measurementType") instanceof String type
-                        && map.get("value") instanceof Number value) {
-                    result.putIfAbsent(type.toLowerCase(Locale.ROOT), value.doubleValue() / MM_PER_CM);
-                }
-            }
-        }
-        return result;
-    }
-
-    private static Double firstOf(Map<String, Double> measures, String... keys) {
-        for (String key : keys) {
-            if (measures.containsKey(key)) {
-                return measures.get(key);
-            }
-        }
-        return null;
     }
 
     @SuppressWarnings("unchecked") // IKEA's JSON is untyped; every cast is guarded by instanceof.
@@ -265,5 +231,5 @@ public class IkeaService {
         return value == null || value.isBlank() ? null : value;
     }
 
-    private record ModelInfo(String modelUrl, String name, Double widthCm, Double depthCm, Double heightCm) {}
+    private record ModelInfo(Double widthCm, Double depthCm, Double heightCm) {}
 }

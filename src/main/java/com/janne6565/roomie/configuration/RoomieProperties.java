@@ -43,7 +43,8 @@ public record RoomieProperties(
     public record Ikea(
             @NotBlank String searchUrl,
             @NotBlank String modelApiUrl,
-            @NotBlank String clientId,
+            /** Bearer token for the model API; blank turns 3D models off. */
+            String modelApiToken,
             @NotBlank String country,
             @NotBlank String language,
             @NotBlank String userAgent,

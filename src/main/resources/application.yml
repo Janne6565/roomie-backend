@@ -91,8 +91,11 @@ roomie:
     model-host: static.poly.pizza
   ikea:
     search-url: https://sik.search.blue.cdtapps.com
-    model-api-url: https://web-api.ikea.com
-    client-id: ${ROOMIE_IKEA_CLIENT_ID:4863e7d2-1428-4324-890b-ae5dede24fc6}
+    # The IKEA 3D model API (namespace ikea-3d): GLBs by item number. Cluster-internal; from a
+    # laptop, port-forward it and point this at 127.0.0.1. Without a token every product is placed
+    # as a stand-in shape instead of its model.
+    model-api-url: ${ROOMIE_IKEA_MODEL_API_URL:http://ikea-3d-api.ikea-3d.svc.cluster.local:8080}
+    model-api-token: ${ROOMIE_IKEA_MODEL_API_TOKEN:}
     country: ${ROOMIE_IKEA_COUNTRY:de}
     language: ${ROOMIE_IKEA_LANGUAGE:de}
     user-agent: Roomie/1.0 (+https://roomie.jannekeipert.de)

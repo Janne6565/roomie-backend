@@ -20,6 +20,16 @@ The dev profile listens on **:8090** (8080 is often taken by another local app) 
 cookies. Social sign-in appears once `ROOMIE_OAUTH_{GOOGLE,GITHUB}_CLIENT_{ID,SECRET}` are set; the
 redirect URI to register is `{ROOMIE_PUBLIC_API_URL}/api/v1/auth/oauth/{provider}/callback`.
 
+IKEA 3D models come from the IKEA 3D model API in namespace `ikea-3d` (`ROOMIE_IKEA_MODEL_API_URL`,
+`ROOMIE_IKEA_MODEL_API_TOKEN`). Model sizes are read from each GLB's bounds. Without a token, IKEA
+products are placed as stand-in shapes. Locally:
+
+```sh
+kubectl -n ikea-3d port-forward svc/ikea-3d-api 18080:8080
+ROOMIE_IKEA_MODEL_API_URL=http://127.0.0.1:18080 \
+ROOMIE_IKEA_MODEL_API_TOKEN=$(tr -d '\n' < ~/projects/ikea-3d/.secrets/api-token) ...
+```
+
 ## API
 
 | Path | |
