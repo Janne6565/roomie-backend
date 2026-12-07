@@ -36,6 +36,8 @@ public class IkeaService {
     private static final ParameterizedTypeReference<Map<String, Object>> JSON_MAP = new ParameterizedTypeReference<>() {};
     private static final Pattern ITEM_NO = Pattern.compile("^[sS]?\\d{8}$");
     private static final int MAX_RESULTS = 48;
+    private static final int HTTP_NOT_FOUND = 404;
+    private static final int HTTP_BAD_REQUEST = 400;
     private static final long BYTES_PER_MEGABYTE = 1024L * 1024L;
     private static final double MM_PER_CM = 10.0;
 
@@ -172,7 +174,15 @@ public class IkeaService {
             String name = data.get("productName") instanceof String n ? n : itemNo;
             return Optional.of(new ModelInfo(modelUrl, name, width, depth, height));
         } catch (HttpClientErrorException ex) {
-            return Optional.empty();
+            int status = ex.getStatusCode().value();
+            if (status == HTTP_NOT_FOUND || status == HTTP_BAD_REQUEST) {
+                return Optional.empty();
+            }
+            // 403/429 mean IKEA refused us (its CDN blocks data-centre addresses), not that the
+            // product has no model. Answer 502 and do not cache, so it is retried later.
+            metrics.ikea("model-info", "refused");
+            log.warn("IKEA refused the model lookup for {} with {}", itemNo, status);
+            throw new BadGatewayException("IKEA refused the model lookup");
         } catch (RestClientException ex) {
             metrics.ikea("model-info", "error");
             log.error("IKEA model lookup for {} failed", itemNo, ex);
