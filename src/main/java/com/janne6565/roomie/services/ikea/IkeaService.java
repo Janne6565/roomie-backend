@@ -9,11 +9,14 @@ import com.janne6565.roomie.model.exception.BadGatewayException;
 import com.janne6565.roomie.model.exception.IkeaModelNotFoundException;
 import com.janne6565.roomie.services.metrics.RoomieMetrics;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
@@ -38,6 +41,9 @@ public class IkeaService {
     private static final int HTTP_NOT_FOUND = 404;
     private static final long BYTES_PER_MEGABYTE = 1024L * 1024L;
     private static final MediaType MODEL_GLB = MediaType.parseMediaType("model/gltf-binary");
+    private static final int MODEL_LIST_PAGE = 5_000;
+    private static final Duration MODEL_INDEX_TTL = Duration.ofHours(24);
+    private static final Duration MODEL_INDEX_RETRY = Duration.ofMinutes(5);
 
     private final RoomieProperties.Ikea config;
     private final RestClient restClient;
@@ -47,6 +53,9 @@ public class IkeaService {
     private final Cache<String, Optional<ModelInfo>> modelInfoCache = Caffeine.newBuilder()
             .maximumSize(5_000).expireAfterWrite(Duration.ofDays(1)).build();
     private final Cache<String, byte[]> modelCache;
+    /** Item numbers the model API has a GLB for (bare, no "s"); null while unknown. */
+    private volatile Set<String> modelIds;
+    private volatile Instant modelIdsLoadedAt = Instant.EPOCH;
 
     public IkeaService(RoomieProperties properties, RestClient ikeaRestClient, RoomieMetrics metrics) {
         this.config = properties.ikea();
@@ -69,7 +78,7 @@ public class IkeaService {
         List<IkeaProductDto> cached = searchCache.getIfPresent(key);
         if (cached != null) {
             metrics.ikea("search", "hit");
-            return cached;
+            return markModels(cached);
         }
         Map<String, Object> body = Map.of(
                 "searchParameters", Map.of("input", normalised, "type", "QUERY"),
@@ -90,11 +99,83 @@ public class IkeaService {
             List<IkeaProductDto> results = parseSearch(response);
             searchCache.put(key, results);
             metrics.ikea("search", "miss");
-            return results;
+            return markModels(results);
         } catch (RestClientException ex) {
             metrics.ikea("search", "error");
             log.error("IKEA search for '{}' failed", normalised, ex);
             throw new BadGatewayException("IKEA search is unavailable");
+        }
+    }
+
+    /** The hits with {@code hasModel} filled in from the model index (left null if it is unknown). */
+    private List<IkeaProductDto> markModels(List<IkeaProductDto> products) {
+        Set<String> ids = modelIndex();
+        if (ids == null) {
+            return products;
+        }
+        return products.stream()
+                .map(p -> p.withHasModel(ids.contains(p.itemNo().replaceFirst("^[sS]", ""))))
+                .toList();
+    }
+
+    /**
+     * Every item number the model API holds, from its paginated list: a few requests a day instead
+     * of one model lookup per search hit. Reloaded daily; after a failure, retried in five minutes
+     * while searches go on without the flag.
+     */
+    private Set<String> modelIndex() {
+        if (config.modelApiToken() == null || config.modelApiToken().isBlank()) {
+            return null;
+        }
+        if (!modelIndexDue()) {
+            return modelIds;
+        }
+        synchronized (this) {
+            if (!modelIndexDue()) {
+                return modelIds;
+            }
+            try {
+                modelIds = loadModelIds();
+                metrics.ikea("model-index", "miss");
+                log.info("Loaded {} IKEA model ids", modelIds.size());
+            } catch (RestClientException | IllegalStateException ex) {
+                metrics.ikea("model-index", "error");
+                log.error("Loading the IKEA model index failed; search results go without the 3D flag", ex);
+            }
+            modelIdsLoadedAt = Instant.now();
+            return modelIds;
+        }
+    }
+
+    private boolean modelIndexDue() {
+        Duration wait = modelIds == null ? MODEL_INDEX_RETRY : MODEL_INDEX_TTL;
+        return Instant.now().isAfter(modelIdsLoadedAt.plus(wait));
+    }
+
+    private Set<String> loadModelIds() {
+        Set<String> ids = new HashSet<>();
+        int offset = 0;
+        while (true) {
+            Map<String, Object> page = restClient.get()
+                    .uri(config.modelApiUrl() + "/v1/models?limit=" + MODEL_LIST_PAGE + "&offset=" + offset)
+                    .header("Authorization", "Bearer " + config.modelApiToken().strip())
+                    .header("User-Agent", config.userAgent())
+                    .accept(MediaType.APPLICATION_JSON)
+                    .retrieve()
+                    .body(JSON_MAP);
+            if (page == null || !(page.get("models") instanceof List<?> models)
+                    || !(page.get("total") instanceof Number total)) {
+                throw new IllegalStateException("Unexpected model list page at offset " + offset);
+            }
+            for (Object model : models) {
+                if (model instanceof Map<?, ?> entry && entry.get("id") instanceof String id) {
+                    ids.add(id);
+                }
+            }
+            offset += models.size();
+            if (models.isEmpty() || offset >= total.intValue()) {
+                return Set.copyOf(ids);
+            }
         }
     }
 
@@ -198,7 +279,7 @@ public class IkeaService {
             }
             results.add(new IkeaProductDto(itemNo, name, orEmpty(text(product.get("typeName"))),
                     blankToNull(text(product.get("itemMeasureReferenceText"))), price(product.get("salesPrice")),
-                    text(product.get("mainImageUrl")), text(product.get("pipUrl"))));
+                    text(product.get("mainImageUrl")), text(product.get("pipUrl")), null));
         }
         return results;
     }

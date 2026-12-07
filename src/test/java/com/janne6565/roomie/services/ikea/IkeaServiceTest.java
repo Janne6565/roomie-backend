@@ -97,4 +97,61 @@ class IkeaServiceTest {
         assertThatThrownBy(() -> f.service().modelInfo("39443054")).isInstanceOf(IkeaModelNotFoundException.class);
         f.server().verify();
     }
+
+    private static final String SEARCH = "https://search.example/de/de/search?c=sr&v=20210322";
+    private static final String SEARCH_BODY = """
+            {"results":[{"items":[
+              {"product":{"itemNo":"90404799","name":"MALM","typeName":"Bettgestell"}},
+              {"product":{"itemNo":"s39443054","name":"KIVIK","typeName":"Sofa"}},
+              {"product":{"itemNo":"11111111","name":"LACK","typeName":"Tisch"}}]}]}
+            """;
+
+    private static String modelPage(int total, int offset, String... ids) {
+        StringBuilder models = new StringBuilder();
+        for (String id : ids) {
+            models.append(models.isEmpty() ? "" : ",").append("{\"id\":\"").append(id).append("\"}");
+        }
+        return "{\"total\":" + total + ",\"offset\":" + offset + ",\"models\":[" + models + "]}";
+    }
+
+    @Test
+    void search_flagsHitsWithAModel_fromThePagedIndex_loadedOnce() {
+        Fixture f = fixture("secret");
+        f.server().expect(ExpectedCount.once(), requestTo(SEARCH))
+                .andRespond(withSuccess(SEARCH_BODY, MediaType.APPLICATION_JSON));
+        f.server().expect(ExpectedCount.once(), requestTo(MODEL_API + "/v1/models?limit=5000&offset=0"))
+                .andExpect(header("Authorization", "Bearer secret"))
+                .andRespond(withSuccess(modelPage(2, 0, "90404799"), MediaType.APPLICATION_JSON));
+        f.server().expect(ExpectedCount.once(), requestTo(MODEL_API + "/v1/models?limit=5000&offset=1"))
+                .andRespond(withSuccess(modelPage(2, 1, "39443054"), MediaType.APPLICATION_JSON));
+
+        var first = f.service().search("bett", 24);
+        var again = f.service().search("bett", 24);
+
+        assertThat(first).extracting(p -> p.hasModel()).containsExactly(true, true, false);
+        assertThat(again).extracting(p -> p.hasModel()).containsExactly(true, true, false);
+        f.server().verify();
+    }
+
+    @Test
+    void search_leavesTheFlagUnknownWhenTheIndexFails() {
+        Fixture f = fixture("secret");
+        f.server().expect(ExpectedCount.once(), requestTo(SEARCH))
+                .andRespond(withSuccess(SEARCH_BODY, MediaType.APPLICATION_JSON));
+        f.server().expect(ExpectedCount.once(), requestTo(MODEL_API + "/v1/models?limit=5000&offset=0"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+
+        assertThat(f.service().search("bett", 24)).extracting(p -> p.hasModel()).containsOnlyNulls();
+        f.server().verify();
+    }
+
+    @Test
+    void search_leavesTheFlagUnknownWithoutAToken() {
+        Fixture f = fixture("");
+        f.server().expect(ExpectedCount.once(), requestTo(SEARCH))
+                .andRespond(withSuccess(SEARCH_BODY, MediaType.APPLICATION_JSON));
+
+        assertThat(f.service().search("bett", 24)).extracting(p -> p.hasModel()).containsOnlyNulls();
+        f.server().verify();
+    }
 }
