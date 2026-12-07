@@ -1,0 +1,116 @@
+spring:
+  application:
+    name: roomie-backend
+  datasource:
+    url: ${ROOMIE_DB_URL:jdbc:postgresql://localhost:5434/roomie}
+    username: ${ROOMIE_DB_USER:roomie}
+    password: ${ROOMIE_DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Schema is owned by Flyway. Never raise this above `validate`.
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+  servlet:
+    multipart:
+      enabled: false
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  forward-headers-strategy: native
+  # A plan with a traced underlay and a few hundred items is well under this; the service checks
+  # its own, smaller, limit and answers with a clear error.
+  tomcat:
+    max-swallow-size: 8MB
+    max-http-form-post-size: 8MB
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  # The app's own meters go to the in-cluster Alloy receiver over OTLP/HTTP. Resource attributes
+  # (service.name, deployment.environment) come from OTEL_SERVICE_NAME / OTEL_RESOURCE_ATTRIBUTES,
+  # the same pair the tracing agent reads, so both signals carry one name.
+  otlp:
+    metrics:
+      export:
+        # Off locally: a laptop should not write into the cluster's telemetry.
+        enabled: ${ROOMIE_OTLP_METRICS_ENABLED:false}
+        url: ${ROOMIE_OTLP_METRICS_URL:http://localhost:4318/v1/metrics}
+        step: 60s
+  metrics:
+    distribution:
+      # Client-side percentiles, never bucket histograms: the cluster shares a 10k series budget
+      # and a histogram costs one series per bucket per URI per status.
+      percentiles-histogram:
+        http.server.requests: false
+        http.client.requests: false
+      percentiles:
+        http.server.requests: 0.5, 0.95, 0.99
+        http.client.requests: 0.5, 0.95, 0.99
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+
+roomie:
+  frontend-url: ${ROOMIE_FRONTEND_URL:http://localhost:5173}
+  # Where browsers reach /api. In the cluster the frontend host routes /api here, so the two are
+  # the same origin; locally Vite proxies /api, so it is the dev server's address.
+  public-api-url: ${ROOMIE_PUBLIC_API_URL:http://localhost:5173}
+  jwt:
+    # No fallback on purpose: the service must not start on a value that sits in a repository.
+    secret: ${ROOMIE_JWT_SECRET}
+    access-token-ttl: PT15M
+    refresh-token-ttl: P60D
+  cookie:
+    secure: ${ROOMIE_COOKIE_SECURE:true}
+  rate-limit:
+    auth-attempts-per-hour: 30
+    ikea-requests-per-hour: 1200
+  limits:
+    max-apartments-per-user: 50
+    # Plans are walls, openings and furniture; underlay images stay on the device.
+    max-document-bytes: 4194304
+  ikea:
+    search-url: https://sik.search.blue.cdtapps.com
+    model-api-url: https://web-api.ikea.com
+    client-id: ${ROOMIE_IKEA_CLIENT_ID:4863e7d2-1428-4324-890b-ae5dede24fc6}
+    country: ${ROOMIE_IKEA_COUNTRY:de}
+    language: ${ROOMIE_IKEA_LANGUAGE:de}
+    user-agent: Roomie/1.0 (+https://roomie.jannekeipert.de)
+    model-cache-megabytes: 96
+  # A provider is offered on the sign-in screen only when its client id and secret are set, so an
+  # unconfigured one is invisible rather than a button that fails.
+  oauth:
+    google:
+      display-name: Google
+      client-id: ${ROOMIE_OAUTH_GOOGLE_CLIENT_ID:}
+      client-secret: ${ROOMIE_OAUTH_GOOGLE_CLIENT_SECRET:}
+      authorization-uri: https://accounts.google.com/o/oauth2/v2/auth
+      token-uri: https://oauth2.googleapis.com/token
+      user-info-uri: https://openidconnect.googleapis.com/v1/userinfo
+      scope: openid email profile
+    github:
+      display-name: GitHub
+      client-id: ${ROOMIE_OAUTH_GITHUB_CLIENT_ID:}
+      client-secret: ${ROOMIE_OAUTH_GITHUB_CLIENT_SECRET:}
+      authorization-uri: https://github.com/login/oauth/authorize
+      token-uri: https://github.com/login/oauth/access_token
+      user-info-uri: https://api.github.com/user
+      emails-uri: https://api.github.com/user/emails
+      scope: read:user user:email
+
+logging:
+  level:
+    com.janne6565.roomie: INFO

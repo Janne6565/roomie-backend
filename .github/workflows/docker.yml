@@ -1,0 +1,65 @@
+name: Build image and bump deployment
+
+# Every push to main ships: build, push main-<sha>, pin it in roomie-deployment.
+on:
+  push:
+    branches: [main]
+
+env:
+  IMAGE: ghcr.io/janne6565/roomie-backend
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: vars
+        run: echo "tag=main-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.vars.outputs.tag }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  bump:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out roomie-deployment
+        uses: actions/checkout@v4
+        with:
+          repository: Janne6565/roomie-deployment
+          ssh-key: ${{ secrets.DEPLOY_REPO_SSH_KEY }}
+      - uses: imranismail/setup-kustomize@v2
+      - name: Pin the new image
+        run: |
+          tag="${{ needs.build.outputs.tag }}"
+          cd overlays/main
+          kustomize edit set image "${IMAGE}:${tag}"
+          cd -
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet && { echo "already at ${tag}"; exit 0; }
+          git commit -m "ci: update backend image to ${tag}"
+          # The frontend repo may have pushed between our checkout and here.
+          for attempt in 1 2 3; do
+            git push && exit 0
+            git pull --rebase
+          done
+          exit 1

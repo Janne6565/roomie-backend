@@ -1,0 +1,10 @@
+# Local development: plain-HTTP cookies and verbose logs.
+roomie:
+  cookie:
+    secure: false
+
+logging:
+  level:
+    com.janne6565.roomie: DEBUG
+server:
+  port: 8090
